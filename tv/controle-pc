@@ -1,0 +1,210 @@
+#!/bin/sh
+# Controle da TV no PC, so na entrada HDMI dele. Verde joga a imagem do PC para a TV e vermelho volta aos monitores.
+# Amarelo liga e desliga o mouse, azul e o botao direito. O botao de microfone, segurado, fala no PC e desliga o mouse.
+# Segurar OK por 1,5 s faz do controle o mouse do PC. O PC se conecta aqui (porta 47399). Fora dessa entrada, so o vigia fica.
+# Para desfazer: apague este arquivo e reinicie a TV.
+[ "$1" = vigia ] || { setsid "$0" vigia </dev/null >/dev/null 2>&1 & exit 0; }
+ENTRADA=3  # numero do HDMI onde o PC esta
+APP=com.webos.app.hdmi$ENTRADA; P=/tmp/controle-pc.py
+trap '' USR1 USR2  # ate o programa subir, estes sinais nao o derrubam
+cat > $P <<'FIM'
+import glob,os,re,sys,select,signal,socket,struct,fcntl,subprocess,time
+FIFO='/tmp/mouse-pc'
+MEUS={401,*range(2,12),28,96,272,352,353,103,105,106,108,1,158,412,119,164,201,207,128,166,1198,1199}  # do PC com o mouse ativado
+def dev(k):
+    t=open('/proc/bus/input/devices').read()
+    return '/dev/input/'+re.search(r'M-RCU - Builtin \[%d\].*?(event\d+)'%k,t,re.S).group(1)
+livre=True   # nenhum menu da TV por cima
+def sinal(n,_):
+    global livre
+    if n==signal.SIGTERM: raise SystemExit
+    livre=n==signal.SIGUSR1
+for n in (signal.SIGTERM,signal.SIGUSR1,signal.SIGUSR2): signal.signal(n,sinal)
+acr,acw=os.pipe(); os.set_blocking(acw,False); signal.set_wakeup_fd(acw)  # o sinal acorda o select
+ctl=os.open(dev(0),os.O_RDWR); tv=os.open(dev(1),os.O_WRONLY)
+if not os.path.exists(FIFO): os.mkfifo(FIFO,0o600)
+srv=socket.socket(); srv.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); srv.bind(('',47399)); srv.listen(2)
+pc=None; visto=0; on=False; limite=120   # o PC conectado, e se a imagem dele esta so na TV
+meu=ativo=False; cano=None; pedido=uso=0; aperto=None; x0=y0=pos=(0,0); baixas=set(); sens=None; t_abs=t_sens=0
+agora=time.monotonic
+def evento(c,v): return struct.pack('<IIHHi',0,0,1,c,v)+bytes(16)
+M='luna://com.webos.service.mrcu/'
+def sensor(liga):  # a TV so le o movimento com a setinha dela na tela; aqui ela nao aparece, entao pedimos nos
+    global sens,t_sens
+    if sens: sens.kill(); sens.wait(); sens=None
+    t_sens=agora(); c='c(){ timeout 3 luna-send -n 1 '+M+'$1 "$2"; }; c sensor2/cancelSensorDataSubscribe \'{"sensorType":"all","subscribe":false}\'; '
+    if liga: c+='c sensor2/setSensorInterval \'{"interval":10}\'; c activateMotionSensor \'{"activeMotion":true}\'; exec luna-send -i '+M+'sensor2/getSensorEventData \'{"sensorType":"coordinate","subscribe":true}\''
+    else: c+='c sensor2/setSensorInterval \'{"interval":1000}\''
+    p=subprocess.Popen(['sh','-c',c],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    if liga: sens=p
+def avisar(b):
+    try: pc and pc.send(b)
+    except OSError: pass
+V='luna://com.webos.service.voiceinput.hidraw/'; R='{"deviceType":"remote"}'
+voz=None; rato=False; t_fecha=0; sbc=None; fila=[]; t_voz=t_timer=0; stream=fim=None; filhos=[]
+def luna(m): filhos.append(subprocess.Popen(['timeout','3','luna-send','-n','1',V+m,R],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)); filhos[:]=[f for f in filhos if f.poll() is None]
+def som():  # decodificador que ja vem na TV, carregado so no primeiro uso
+    global sbc
+    import ctypes as C
+    L=C.CDLL('libsbc.so.1'); s=C.create_string_buffer(1024); L.sbc_init_msbc(s,C.c_ulong(0)); o=C.create_string_buffer(2048); w=C.c_size_t()
+    L.sbc_decode.restype=C.c_ssize_t; L.sbc_decode.argtypes=[C.c_void_p,C.c_char_p,C.c_size_t,C.c_void_p,C.c_size_t,C.POINTER(C.c_size_t)]
+    def dec(b):
+        r=b''
+        for i in (6,66):
+            if L.sbc_decode(s,b[i:i+57],57,o,2048,C.byref(w))>0: r+=o.raw[:w.value]
+        return r
+    sbc=dec
+def falar(liga):  # microfone enquanto segura. O mouse desliga, e so volta com o amarelo
+    global voz,stream,fim,t_voz,t_timer,t_fecha,rato,aperto
+    if liga==(voz is not None): return
+    if liga:
+        try: h=os.open(sorted(glob.glob('/dev/hidraw*'))[0],os.O_RDONLY|os.O_NONBLOCK)
+        except (OSError,IndexError): return
+        if fim: fim.kill(); fim.wait(); fim=None
+        if not sbc: som()
+        voz=h; t_voz=t_timer=agora(); fila.clear()
+        stream=subprocess.Popen(['luna-send','-i',V+'startStreaming',R[:-1]+',"subscribe":true}'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        if rato: rato=False; aperto=None; mandar(bytes(16)+struct.pack('<IIHHi',0,0,0xF0,0,0)); sensor(False)
+        canal(True); mandar(struct.pack('<IIHHi',0,0,0xF2,0,1))
+        return
+    os.close(voz); voz=None; stream.kill(); stream.wait()
+    c='timeout 3 luna-send -n 1 '+V+"stopStreaming '"+R+"'; "
+    fim=subprocess.Popen(['sh','-c',c+'sleep 1; '+c],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)  # a 2a vez pega um toque rapido demais
+    mandar(struct.pack('<IIHHi',0,0,0xF2,0,0)); t_fecha=agora()+5  # a ligacao espera um pouco: o fim da fala ainda toca, e a proxima abre na hora
+def ouvir():
+    try: b=os.read(voz,512)
+    except BlockingIOError: return
+    except OSError: return falar(False)
+    if b[0]!=0xfe or len(b)<123: return
+    p=sbc(b)
+    if not p: return
+    q=struct.pack('<IIHHi',0,0,0xF1,0,len(p))+p
+    if cano is None: fila.append(q); del fila[:-160]   # a ligacao com o PC ainda esta abrindo
+    else: mandar(q)
+def canal(liga):  # a ligacao com o PC (ssh lendo o FIFO), que ele so abre depois do M
+    global ativo,cano,pedido,repete
+    if ativo==liga: return
+    ativo=liga
+    if not liga: fila.clear()
+    if liga: pedido=repete=agora(); avisar(b'M')
+    elif cano is not None: os.close(cano); cano=None
+def mouse(liga):  # amarelo, ou segurar OK por 1,5 s
+    global rato,aperto,uso
+    if rato==liga or (liga and voz is not None): return
+    rato=liga; aperto=None; uso=agora()
+    if not liga: mandar(bytes(16)+struct.pack('<IIHHi',0,0,0xF0,0,0)); sensor(False); canal(False)
+    elif cano is None: canal(True)
+    else: sensor(True); mandar(struct.pack('<IIHHi',0,0,0xF0,1,0))
+def desligar(): falar(False); mouse(False); canal(False)
+def mandar(b):
+    global cano
+    if cano is None: return
+    try: os.write(cano,b)
+    except BlockingIOError: pass
+    except OSError: os.close(cano); cano=None; desligar()
+def abrir():
+    global cano,uso,repete,t_fecha
+    try: cano=os.open(FIFO,os.O_WRONLY|os.O_NONBLOCK)
+    except OSError:
+        if agora()-pedido>8: desligar()
+        elif agora()-repete>1.5: repete=agora(); avisar(b'M')
+        return
+    uso=agora(); t_fecha=uso+5
+    if rato: sensor(True); mandar(struct.pack('<IIHHi',0,0,0xF0,1,0))
+    if voz is not None or fila:
+        mandar(struct.pack('<IIHHi',0,0,0xF2,0,1))
+        for q in fila: mandar(q)
+        fila.clear()
+        if voz is None: mandar(struct.pack('<IIHHi',0,0,0xF2,0,0))
+def dono():  # em ON, na entrada do PC, tudo passa por aqui; o que for da TV e repassado
+    global meu,aperto
+    q=bool(pc and on and livre)
+    if q==meu: return
+    if q:
+        for c in (28,103,105,106,108,412): os.write(ctl,evento(c,0))  # nada fica preso na TV
+        try: fcntl.ioctl(ctl,0x40044590,1)
+        except OSError: return  # outro programa esta com o controle: tenta de novo na proxima volta
+    else:
+        desligar()
+        for c in list(baixas): os.write(tv,evento(c,0))
+        baixas.clear()
+        fcntl.ioctl(ctl,0x40044590,0)
+    meu=q; aperto=None
+def largar():
+    global pc,on
+    if pc: pc.close()
+    pc=None; on=False
+try:
+    while True:
+        dono()
+        r=select.select([ctl,srv,acr]+([pc] if pc else [])+([voz] if voz is not None else []),[],[],0.1 if aperto or (ativo and cano is None) else 2)[0]
+        if acr in r: os.read(acr,64)
+        if srv in r: largar(); pc=srv.accept()[0]; visto=agora()
+        elif pc in r:
+            try: m=pc.recv(256)
+            except OSError: m=b''
+            if not m: largar()
+            else:
+                visto=agora()
+                for l in m.split(b'\n'):
+                    if l==b'OFF': on=False
+                    elif l==b'SAI': mouse(False)  # mexeram no mouse de verdade
+                    elif l.startswith(b'ON '): on=True; limite=60*int(l[3:])
+        if pc and agora()-visto>12: largar()
+        if voz is not None:
+            if voz in r: ouvir()
+            uso=agora()
+            if uso-t_timer>4: t_timer=uso; luna('restartTimer')   # sem isto a TV corta em 10 s
+            if uso-t_voz>300: falar(False)
+        if ativo and cano is None: abrir()
+        if ativo and voz is None and not rato and agora()>t_fecha: canal(False)
+        if aperto and agora()-aperto>=1.5: mouse(not rato)
+        if rato and cano is not None and limite and agora()-uso>limite: mouse(False)
+        if ctl not in r: continue
+        x=os.read(ctl,1024); vai=b''; la=b''
+        for i in range(0,len(x),16):
+            e=x[i:i+16]; t,c,v=struct.unpack('<HHi',e[8:])
+            if t==3 and c<2: t_abs=agora(); pos=(pos[0],v) if c else (v,pos[1])
+            if t in (1,2) or abs(pos[0]-y0[0])+abs(pos[1]-y0[1])>15: uso=agora(); y0=pos  # tremor nao conta
+            if not meu:
+                if (t,c,v)==(1,399,1): avisar(b'V')   # verde: imagem na TV
+                continue
+            if t==1 and c==400:                       # amarelo: mouse liga e desliga na hora
+                if v==1: mouse(not rato)
+                continue
+            if t==1 and c==428:                       # botao de microfone: fala enquanto segura
+                if v<2: falar(v==1)
+                continue
+            if t==1 and c==398:                       # vermelho: volta aos monitores
+                if v==1: avisar(b'R')
+                continue
+            if rato and cano is not None and t in (1,2) and agora()-max(t_abs,t_sens)>3: sensor(True)  # o controle dormiu e voltou
+            if t==1 and c==28:
+                if v==1: aperto=agora(); x0=pos
+                elif not v:
+                    if aperto and not rato: la+=evento(28,1)+evento(28,0)  # toque curto: e da TV
+                    aperto=None
+                if rato: vai+=e
+                continue
+            if rato and aperto and abs(pos[0]-x0[0])+abs(pos[1]-x0[1])>60: aperto=None  # esta arrastando
+            if rato and (t!=1 or c in MEUS): vai+=e; continue
+            la+=e
+            if t==1:
+                la+=bytes(16)
+                baixas.add(c) if v else baixas.discard(c)
+        if la: os.write(tv,la)
+        if vai: mandar(vai)
+finally:
+    livre=False; dono()
+FIM
+while :; do
+  luna-send -i luna://com.webos.applicationManager/getForegroundAppInfo '{"subscribe":true,"extraInfo":true}' </dev/null 2>/dev/null | { p=; while read -r l; do
+    case "$l" in
+      *"\"$APP\""*)
+        [ -n "$p" ] && kill -0 $p 2>/dev/null || { python3 -S $P & p=$!; sleep 1; }
+        r=${l#*'"appId"'}; case "$r" in *'"appId"'*) kill -USR2 $p ;; *) kill -USR1 $p ;; esac ;;  # menu por cima: devolve o controle
+      *) [ -z "$p" ] || { kill $p; p=; } ;;
+    esac
+  done; [ -z "$p" ] || kill $p; }
+  sleep 5
+done
