@@ -1,23 +1,86 @@
 # Guia para o Claude: controle da TV LG no PC
 
-Fale com a pessoa na língua dela, em termos simples.
+Fale com a pessoa na língua dela, em termos simples. Ela pode não ser técnica. Faça você o que der e deixe para ela só o que precisa das mãos dela.
 
-## Antes
+## Comece perguntando
 
-1. Sem root na TV, siga o [ROOT.md do tela-lgtv](https://github.com/disnu/tela-lgtv/blob/main/ROOT.md). Nunca peça senha no chat: use a chave `~/.ssh/lgtv`.
-2. Pergunte o IP da TV, o número do HDMI do PC e se a pessoa quer o microfone.
-3. O microfone precisa do VB-Cable, um driver de terceiros que pede para reiniciar e muda o microfone padrão do Windows. Diga isso e só baixe com um sim, da página oficial (vb-audio.com).
-4. Os botões verde e vermelho precisam do [tv-no-hdmi](https://github.com/disnu/tv-no-hdmi). Ofereça instalar junto.
+Diga em uma frase o que este projeto faz: o controle da TV LG vira mouse e microfone do PC. Depois pergunte, em uma mensagem só:
 
-## Instalar
+1. O IP da TV e em qual HDMI o PC está ligado.
+2. A TV já tem root? Sem root, siga o [ROOT.md do tela-lgtv](https://github.com/disnu/tela-lgtv/blob/main/ROOT.md) antes. Nunca peça senha no chat: use a chave `~/.ssh/lgtv`.
+3. Quer usar o **microfone** do controle? Ele precisa do VB-Cable, um driver de terceiros que pede para reiniciar e muda o microfone padrão do Windows. Só baixe com um sim, da página oficial (vb-audio.com). Sem ele, o resto funciona.
+4. Quer também os projetos irmãos? Explique cada um em uma linha:
+   - **[tv-no-hdmi](https://github.com/disnu/tv-no-hdmi)**: botão no Windows que joga a imagem para a TV. **Recomende**: sem ele, os botões verde e vermelho não fazem nada.
+   - **[tela-lgtv](https://github.com/disnu/tela-lgtv)**: tela inicial limpa, sem anúncios, com YouTube sem anúncios e Nuvio. Como a TV já vai ter root, é um bom momento.
+
+Se quiser mais de um, instale nesta ordem, terminando e testando cada um antes do próximo:
+
+1. root na TV ([ROOT.md](https://github.com/disnu/tela-lgtv/blob/main/ROOT.md)), se for usar a tela ou o controle;
+2. [tela-lgtv](https://github.com/disnu/tela-lgtv);
+3. [tv-no-hdmi](https://github.com/disnu/tv-no-hdmi);
+4. [controle-tv-lg](https://github.com/disnu/controle-tv-lg).
+
+Clone cada projeto na própria pasta e siga o CLAUDE.md dele. Reaproveite o que a pessoa já respondeu (IP da TV, chave SSH, número do HDMI, nome da TV). Um "não" para um projeto encerra o assunto: não ofereça de novo.
+
+## Instalar na TV
 
 ```sh
 tar cf - tv | ssh -i ~/.ssh/lgtv root@IP 'rm -rf /tmp/ctl && mkdir -p /tmp/ctl && cd /tmp/ctl && tar xf - && sh tv/instalar.sh HDMI'
 ```
 
-Rode em Bash ou no Prompt de Comando: o PowerShell 5 estraga o arquivo no `|`. A primeira conexão SSH precisa ter sido aceita antes, porque o mod usa `BatchMode` e não responde perguntas. No PC, a pessoa cola o `.wh.cpp` no Windhawk, compila e põe o IP nos ajustes.
+Rode em Bash ou no Prompt de Comando: o PowerShell 5 estraga o arquivo no `|`. A primeira conexão SSH precisa ter sido aceita antes, porque o mod usa `BatchMode` e não responde perguntas. Se não foi, peça para a pessoa rodar uma vez `ssh -i "%USERPROFILE%\.ssh\lgtv" root@IP` no Prompt de Comando e responder `yes`.
 
-Confira, com a TV na entrada do PC: `netstat -ltn | grep 47399` na TV e uma conexão estabelecida no PC. Depois peça para a pessoa testar verde, amarelo, azul, microfone e vermelho. Não mande teclas nem troque de entrada se ela estiver assistindo algo.
+## Instalar no PC
+
+O Windhawk não tem instalação por comando: a pessoa faz a parte da janela, e você guia um passo por vez.
+
+1. Veja se já existe: `Test-Path "$env:ProgramFiles\Windhawk\windhawk.exe"`. Se não, explique o que é e peça um sim para instalar: `winget install --id RamenSoftware.Windhawk -e`. O Windows pede a permissão de administrador; quem aceita é a pessoa.
+2. Copie o código para a área de transferência, na pasta do projeto (avise que isso substitui o que estiver copiado):
+
+   ```powershell
+   Get-Content -Raw -Encoding UTF8 controle-tv-lg.wh.cpp | Set-Clipboard
+   ```
+
+   Sem o `-Encoding UTF8`, os acentos estragam.
+3. Peça para a pessoa: abrir o Windhawk, clicar em **Create a New Mod**, clicar no código de exemplo, Ctrl+A, Ctrl+V, **Compile Mod** e depois **Exit Editing Mode**. O mod deve aparecer ligado na lista.
+4. Os ajustes ficam na aba **Settings** do mod. Depois de mudar, é preciso salvar.
+5. O nome da TV vem de Configurações > Tela, ou deste comando, com a TV ligada e o cabo no lugar:
+
+   ```powershell
+   Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object { if ($_.UserFriendlyName) { -join [char[]]($_.UserFriendlyName -ne 0) } }
+   ```
+
+Para confirmar que carregou: `(Get-Process explorer).Modules.ModuleName | Where-Object { $_ -like 'local@*' }`.
+
+Para atualizar, a pessoa abre o mod que já tem, edita, cola o código novo e compila. Não crie um segundo mod igual: os dois brigariam.
+
+Nos ajustes deste mod, preencha o **IP da TV** e o começo do nome dela.
+
+## Testar
+
+Com a TV na entrada do PC, confira `netstat -ltn | grep 47399` na TV e, no PC, `Get-NetTCPConnection -RemotePort 47399`, que deve dizer `Established`. Depois peça para a pessoa testar, um por vez: verde, amarelo, clique, azul, microfone e vermelho. Não mande teclas nem troque de entrada se ela estiver assistindo algo.
+
+## Se algo falhar
+
+Vá por camadas e pare na primeira que falhar:
+
+1. **A TV está escutando?** Sem a porta 47399, com a TV na entrada do PC: o `ENTRADA=` em `/var/lib/webosbrew/init.d/controle-pc` está certo? `getForegroundAppInfo` deve dizer `com.webos.app.hdmi` e o número. Rode `python3 -S /tmp/controle-pc.py` à mão para ver o erro.
+2. **O PC conecta?** Se não: IP certo no ajuste? Mesma rede? O IP mudou?
+3. **A imagem está só na TV?** Mouse e microfone não ligam com os monitores acesos.
+4. **O SSH abre sem perguntar nada?** `ssh -o BatchMode=yes -i ~/.ssh/lgtv root@IP id`.
+5. **As teclas chegam?** Os códigos deste modelo: vermelho 398, verde 399, amarelo 400, azul 401, microfone 428. Outro controle pode usar outros.
+
+| Sintoma | Causa provável |
+|---|---|
+| Só verde e vermelho não funcionam | Falta o mod tv-no-hdmi, ou ele está desligado |
+| Amarelo mostra o aviso, mas o ponteiro não anda | O serviço `mrcu` desta versão do webOS é diferente |
+| O aviso do microfone aparece, mas ninguém ouve | Falta o VB-Cable ou reiniciar o PC. O microfone do aplicativo deve ser o "CABLE Output" ou o padrão |
+| A voz não chega nem com o VB-Cable | O `hidraw` ou o formato da voz é outro neste modelo. Compare com o que está em "O que já aprendemos" |
+| O microfone normal parou | Escolha-o de novo nas configurações de som do Windows: o mod passa a usá-lo como fonte |
+
+Em outro modelo de TV, investigue só lendo (`/proc/bus/input/devices`, `/dev/hidraw*`) antes de mudar algo, e diga à pessoa que é território novo. Medir a voz não exige gravar: não salve áudio sem ela pedir. Se corrigir algo, mude só na cópia dela e conte o que mudou.
+
+Para desfazer: desative o mod no Windhawk e rode `sh tv/desfazer.sh` na TV.
 
 ## Como funciona
 

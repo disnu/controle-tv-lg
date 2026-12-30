@@ -29,7 +29,7 @@ Abra o Claude Code no computador e peça:
 
 > Clone https://github.com/disnu/controle-tv-lg e instale na minha TV LG e neste PC. O IP da TV é (o IP) e o PC está no HDMI (o número).
 
-O Claude lê o [CLAUDE.md](CLAUDE.md), que tem os cuidados.
+O Claude lê o [CLAUDE.md](CLAUDE.md), que tem o passo a passo, os cuidados e o que fazer se algo falhar. Ele também pergunta se você quer os projetos irmãos.
 
 ## Instalar sem o Claude
 
