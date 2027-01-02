@@ -1,6 +1,6 @@
 #!/bin/sh
 # Controle da TV no PC, so na entrada HDMI dele. Verde joga a imagem do PC para a TV e vermelho volta aos monitores.
-# Amarelo liga e desliga o mouse, azul e o botao direito. O botao de microfone, segurado, fala no PC e desliga o mouse.
+# Amarelo liga e desliga o mouse, azul e o botao direito. Cada funcao se liga nos ajustes do mod; desligada, o botao e da TV. O botao de microfone, segurado, fala no PC e desliga o mouse.
 # Segurar OK por 1,5 s faz do controle o mouse do PC. O PC se conecta aqui (porta 47399). Fora dessa entrada, so o vigia fica.
 # Para desfazer: apague este arquivo e reinicie a TV.
 [ "$1" = vigia ] || { setsid "$0" vigia </dev/null >/dev/null 2>&1 & exit 0; }
@@ -14,6 +14,7 @@ MEUS={401,*range(2,12),28,96,272,352,353,103,105,106,108,1,158,412,119,164,201,2
 def dev(k):
     t=open('/proc/bus/input/devices').read()
     return '/dev/input/'+re.search(r'M-RCU - Builtin \[%d\].*?(event\d+)'%k,t,re.S).group(1)
+VOL={115:b'+',114:b'-',113:b'0'}; vol=None; opc='cmoavf'   # opc: o que esta ligado nos ajustes do mod (cores, mouse, ok segurado, azul, volume, fala). Volume do Windows: a letra, quando repetir e quando parar
 livre=True   # nenhum menu da TV por cima
 def sinal(n,_):
     global livre
@@ -117,7 +118,7 @@ def abrir():
         fila.clear()
         if voz is None: mandar(struct.pack('<IIHHi',0,0,0xF2,0,0))
 def dono():  # em ON, na entrada do PC, tudo passa por aqui; o que for da TV e repassado
-    global meu,aperto
+    global meu,aperto,vol
     q=bool(pc and on and livre)
     if q==meu: return
     if q:
@@ -129,15 +130,15 @@ def dono():  # em ON, na entrada do PC, tudo passa por aqui; o que for da TV e r
         for c in list(baixas): os.write(tv,evento(c,0))
         baixas.clear()
         fcntl.ioctl(ctl,0x40044590,0)
-    meu=q; aperto=None
+    meu=q; aperto=vol=None
 def largar():
-    global pc,on
+    global pc,on,opc
     if pc: pc.close()
-    pc=None; on=False
+    pc=None; on=False; opc='cmoavf'
 try:
     while True:
         dono()
-        r=select.select([ctl,srv,acr]+([pc] if pc else [])+([voz] if voz is not None else []),[],[],0.1 if aperto or (ativo and cano is None) else 2)[0]
+        r=select.select([ctl,srv,acr]+([pc] if pc else [])+([voz] if voz is not None else []),[],[],0.1 if aperto or vol or (ativo and cano is None) else 2)[0]
         if acr in r: os.read(acr,64)
         if srv in r: largar(); pc=srv.accept()[0]; visto=agora()
         elif pc in r:
@@ -149,6 +150,7 @@ try:
                 for l in m.split(b'\n'):
                     if l==b'OFF': on=False
                     elif l==b'SAI': mouse(False)  # mexeram no mouse de verdade
+                    elif l.startswith(b'OP '): opc=l[3:].decode('ascii','ignore')
                     elif l.startswith(b'ON '): on=True; limite=60*int(l[3:])
         if pc and agora()-visto>12: largar()
         if voz is not None:
@@ -159,6 +161,7 @@ try:
         if ativo and cano is None: abrir()
         if ativo and voz is None and not rato and agora()>t_fecha: canal(False)
         if aperto and agora()-aperto>=1.5: mouse(not rato)
+        if vol and agora()>=vol[1]: avisar(vol[0]); vol=(vol[0],agora()+0.1,vol[2]) if agora()<vol[2] else None  # segurando
         if rato and cano is not None and limite and agora()-uso>limite: mouse(False)
         if ctl not in r: continue
         x=os.read(ctl,1024); vai=b''; la=b''
@@ -167,27 +170,31 @@ try:
             if t==3 and c<2: t_abs=agora(); pos=(pos[0],v) if c else (v,pos[1])
             if t in (1,2) or abs(pos[0]-y0[0])+abs(pos[1]-y0[1])>15: uso=agora(); y0=pos  # tremor nao conta
             if not meu:
-                if (t,c,v)==(1,399,1): avisar(b'V')   # verde: imagem na TV
+                if (t,c,v)==(1,399,1) and 'c' in opc: avisar(b'V')   # verde: imagem na TV
                 continue
-            if t==1 and c==400:                       # amarelo: mouse liga e desliga na hora
+            if t==1 and c==400 and 'm' in opc:                       # amarelo: mouse liga e desliga na hora
                 if v==1: mouse(not rato)
                 continue
-            if t==1 and c==428:                       # botao de microfone: fala enquanto segura
+            if t==1 and c==428 and 'f' in opc:                       # botao de microfone: fala enquanto segura
                 if v<2: falar(v==1)
                 continue
-            if t==1 and c==398:                       # vermelho: volta aos monitores
+            if t==1 and c in VOL and 'v' in opc:                     # volume: do Windows, mesmo com o mouse desligado
+                if v==1: avisar(VOL[c]); vol=(VOL[c],agora()+0.5,agora()+8) if c!=113 else None
+                elif not v: vol=None
+                continue
+            if t==1 and c==398 and 'c' in opc:                       # vermelho: volta aos monitores
                 if v==1: avisar(b'R')
                 continue
             if rato and cano is not None and t in (1,2) and agora()-max(t_abs,t_sens)>3: sensor(True)  # o controle dormiu e voltou
-            if t==1 and c==28:
-                if v==1: aperto=agora(); x0=pos
+            if t==1 and c==28 and (rato or 'o' in opc):
+                if v==1: aperto=agora() if 'o' in opc else None; x0=pos
                 elif not v:
                     if aperto and not rato: la+=evento(28,1)+evento(28,0)  # toque curto: e da TV
                     aperto=None
                 if rato: vai+=e
                 continue
             if rato and aperto and abs(pos[0]-x0[0])+abs(pos[1]-x0[1])>60: aperto=None  # esta arrastando
-            if rato and (t!=1 or c in MEUS): vai+=e; continue
+            if rato and (t!=1 or c in MEUS) and (c!=401 or 'a' in opc): vai+=e; continue
             la+=e
             if t==1:
                 la+=bytes(16)

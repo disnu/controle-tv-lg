@@ -10,9 +10,23 @@ O controle da TV LG vira **mouse e microfone** do PC ligado no HDMI. Funciona s�
 | OK, com o mouse ligado | Clique |
 | Azul, com o mouse ligado | Botão direito |
 | Rodinha, setas, números, Voltar, play/pause | Rolagem e teclas (Voltar é Esc) |
+| Volume e mudo | Mexem no volume do Windows, mesmo com o mouse desligado |
 | Microfone | Segure para falar. O mouse desliga e volta com o amarelo |
 
-\* Precisa do mod [tv-no-hdmi](https://github.com/disnu/tv-no-hdmi). O mouse e o microfone só funcionam com a imagem **só na TV**. Sem esse mod, use Windows+P > "Somente segunda tela".
+\* Precisa do mod [tv-no-hdmi](https://github.com/disnu/tv-no-hdmi). O mouse, o microfone e o volume do Windows só funcionam com a imagem **só na TV**. Sem esse mod, use Windows+P > "Somente segunda tela".
+
+## Escolher o que usar
+
+Cada função tem uma chave na aba **Settings** do mod, no Windhawk. Mude e salve: vale na hora, sem mexer na TV. Com a chave desligada, o botão continua sendo da TV.
+
+| Chave | De fábrica |
+|---|---|
+| Mouse (amarelo) | Ligada |
+| Segurar OK também liga o mouse | Ligada |
+| Azul é o botão direito | Ligada |
+| Verde e vermelho trocam a imagem | Ligada |
+| Volume e mudo do Windows | Desligada |
+| Microfone do controle | Desligada |
 
 O mouse do controle desliga sozinho quando você mexe no mouse de verdade ou deixa o controle parado por 2 minutos.
 
@@ -39,7 +53,7 @@ O Claude lê o [CLAUDE.md](CLAUDE.md), que tem o passo a passo, os cuidados e o 
    tar cf - tv | ssh -i "%USERPROFILE%\.ssh\lgtv" root@IP_DA_TV "rm -rf /tmp/ctl && mkdir -p /tmp/ctl && cd /tmp/ctl && tar xf - && sh tv/instalar.sh 3"
    ```
 
-2. **No PC.** No Windhawk, crie um mod novo, cole [`controle-tv-lg.wh.cpp`](controle-tv-lg.wh.cpp) e compile. Nos ajustes, ponha o IP da TV.
+2. **No PC.** No Windhawk, crie um mod novo, cole [`controle-tv-lg.wh.cpp`](controle-tv-lg.wh.cpp) e compile. Nos ajustes, ponha o IP da TV e escolha [o que usar](#escolher-o-que-usar).
 3. Se quiser os botões verde e vermelho, instale também o [tv-no-hdmi](https://github.com/disnu/tv-no-hdmi).
 
 Fixe o IP da TV no roteador: se ele mudar, o PC não acha mais a TV.
@@ -48,7 +62,7 @@ Para desfazer, desative o mod e rode `tv/desfazer.sh` do mesmo jeito.
 
 ## O microfone
 
-Com o VB-Cable instalado, o microfone padrão do Windows passa a ser o "CABLE Output". O mod leva para ele a voz do seu microfone normal e, enquanto você segura o botão, a do controle no lugar. Assim nenhum aplicativo precisa trocar de microfone. Para trocar o microfone normal, escolha outro no Windows: o mod entende e volta o padrão para o cabo. Sem o VB-Cable, essa parte não faz nada.
+Com o VB-Cable instalado e a chave do microfone ligada, o microfone padrão do Windows passa a ser o "CABLE Output". O mod leva para ele a voz do seu microfone normal e, enquanto você segura o botão, a do controle no lugar. Assim nenhum aplicativo precisa trocar de microfone. Para trocar o microfone normal, escolha outro no Windows: o mod entende e volta o padrão para o cabo. Com a chave desligada, o mod não toca no som do Windows.
 
 ## Leveza e segurança
 

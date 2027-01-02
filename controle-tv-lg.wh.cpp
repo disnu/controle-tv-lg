@@ -2,7 +2,7 @@
 // @id              controle-tv-lg
 // @name            Controle da TV LG no PC
 // @description     O controle da TV LG (com root) vira mouse e microfone do PC ligado no HDMI
-// @version         1.0
+// @version         1.2
 // @author          Feito em casa
 // @include         explorer.exe
 // @architecture    x86-64
@@ -13,11 +13,12 @@
 /*
 # Controle da TV LG no PC
 
-Com a TV na entrada HDMI do PC e a imagem só nela, o controle da TV faz:
+Com a TV na entrada HDMI do PC e a imagem só nela, o controle da TV faz o que está abaixo. Cada função tem uma chave nos ajustes: desligada, o botão volta a ser da TV.
 
 - **Amarelo**, ou segurar OK por 1,5 segundo: liga e desliga o mouse.
 - **Com o mouse ligado**: ponteiro, OK para clicar, azul para o botão direito, rodinha, setas, números, Voltar (Esc) e play/pause.
 - **Botão de microfone**: segure para falar. O mouse desliga, e volta com o amarelo.
+- **Volume e mudo**: mexem no volume do Windows, mesmo com o mouse desligado.
 - **Verde e vermelho**: jogam a imagem para a TV e de volta aos monitores. Precisam do mod "TV no HDMI".
 
 O mouse do controle desliga sozinho quando você mexe no mouse de verdade ou deixa o controle parado.
@@ -36,6 +37,24 @@ Precisa de uma TV LG com root, do programa da pasta `tv` instalado nela e da cha
 - minutos: 2
   $name: Minutos parado até o mouse desligar sozinho
   $description: 0 para nunca desligar
+- usar:
+  - mouse: true
+    $name: Mouse (botão amarelo)
+  - segurarOk: true
+    $name: Segurar OK por 1,5 segundo também liga o mouse
+  - direito: true
+    $name: Azul é o botão direito do mouse
+  - cores: true
+    $name: Verde joga a imagem na TV e vermelho volta aos monitores
+    $description: Precisa do mod "TV no HDMI"
+  - volume: false
+    $name: Volume e mudo mexem no volume do Windows
+    $description: Desligado, mexem no volume da TV
+  - microfone: false
+    $name: Microfone do controle
+    $description: Precisa do VB-Cable. O microfone padrão do Windows passa a ser o "CABLE Output"
+  $name: O que o controle faz no PC
+  $description: Desligado, o botão continua sendo da TV
 */
 // ==/WindhawkModSettings==
 
@@ -110,6 +129,7 @@ static_assert(sizeof(Evento) == 16);
 HANDLE g_threadCtl, g_pararCtl;
 std::wstring g_ipTv;
 int g_minutos;
+std::string g_usar;  // uma letra para cada funcao ligada: a TV so entrega ao PC os botoes delas
 
 void Mandar(INPUT i) { SendInput(1, &i, sizeof(i)); }
 
@@ -126,7 +146,7 @@ void Tecla(WORD vk, bool solta) {
     INPUT i{INPUT_KEYBOARD};
     i.ki.wVk = vk;
     i.ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
-    bool ext = vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_MEDIA_PLAY_PAUSE || vk == VK_MEDIA_STOP;
+    bool ext = vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_MEDIA_PLAY_PAUSE || vk == VK_MEDIA_STOP || (vk >= VK_VOLUME_MUTE && vk <= VK_VOLUME_UP);
     i.ki.dwFlags = (solta ? KEYEVENTF_KEYUP : 0) | (ext ? KEYEVENTF_EXTENDEDKEY : 0);
     Mandar(i);
 }
@@ -808,7 +828,8 @@ void Fechar() {
 // Conta para a TV se a imagem esta so nela. Repetido a cada 3 s: se parar, ela devolve o controle.
 void Estado() {
     if (!g_redeOk) return;
-    std::string s = g_ligado ? "ON " + std::to_string(g_minutos) + "\n" : "OFF\n";
+    std::string s = "OP " + g_usar + "\n";
+    s += g_ligado ? "ON " + std::to_string(g_minutos) + "\n" : "OFF\n";
     send(g_rede, s.data(), (int)s.size(), 0);
 }
 
@@ -853,7 +874,12 @@ void Ouvir(SOCKET s, LPARAM l) {
     char b[16];
     int n = recv(s, b, sizeof(b), 0);
     if (n <= 0) return;
-    char c = b[n - 1];
+    char c = 0;
+    for (int i = 0; i < n; i++) {
+        WORD vk = b[i] == '+' ? VK_VOLUME_UP : b[i] == '-' ? VK_VOLUME_DOWN : b[i] == '0' ? VK_VOLUME_MUTE : 0;
+        if (vk) Tecla(vk, false), Tecla(vk, true);
+        else c = b[i];
+    }
     if (c == 'M' && SoTvAtiva()) Controle(true);
     if (c == 'V' || c == 'R') Pedir(c == 'V');
 }
@@ -923,7 +949,7 @@ DWORD WINAPI Linha(void* pronto) {
     g_wnd = CreateWindowExW(WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     SetEvent((HANDLE)pronto);
     if (g_wnd) {
-        LigarMic(true);
+        if (g_usar.contains('f')) LigarMic(true);
         SetTimer(g_wnd, T_ESTADO, 1000, nullptr);
         MSG m;
         while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
@@ -949,6 +975,13 @@ void LerAjustes() {
     g_nomeTv = n;
     Wh_FreeStringSetting(n);
     g_minutos = std::clamp(Wh_GetIntSetting(L"minutos"), 0, 600);
+    bool mouse = Wh_GetIntSetting(L"usar.mouse");
+    if (Wh_GetIntSetting(L"usar.cores")) g_usar += 'c';
+    if (mouse) g_usar += 'm';
+    if (mouse && Wh_GetIntSetting(L"usar.segurarOk")) g_usar += 'o';
+    if (mouse && Wh_GetIntSetting(L"usar.direito")) g_usar += 'a';
+    if (Wh_GetIntSetting(L"usar.volume")) g_usar += 'v';
+    if (Wh_GetIntSetting(L"usar.microfone")) g_usar += 'f';
     n = Wh_GetStringSetting(L"ipTv");
     for (PCWSTR c = n; *c; c++)  // vai numa linha de comando: so numeros e pontos
         if ((*c >= L'0' && *c <= L'9') || *c == L'.') g_ipTv += *c;

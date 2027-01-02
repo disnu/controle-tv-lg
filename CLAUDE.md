@@ -8,7 +8,7 @@ Diga em uma frase o que este projeto faz: o controle da TV LG vira mouse e micro
 
 1. O IP da TV e em qual HDMI o PC está ligado.
 2. A TV já tem root? Sem root, siga o [ROOT.md do tela-lgtv](https://github.com/disnu/tela-lgtv/blob/main/ROOT.md) antes. Nunca peça senha no chat: use a chave `~/.ssh/lgtv`.
-3. Quer usar o **microfone** do controle? Ele precisa do VB-Cable, um driver de terceiros que pede para reiniciar e muda o microfone padrão do Windows. Só baixe com um sim, da página oficial (vb-audio.com). Sem ele, o resto funciona.
+3. Quais funções quer? Cada uma tem uma chave nos ajustes: **mouse** (com "segurar OK" e "azul é o botão direito"), **verde e vermelho** trocam a imagem, **volume** do Windows e **microfone**. As duas últimas vêm desligadas. O microfone precisa do VB-Cable, um driver de terceiros que pede para reiniciar e muda o microfone padrão do Windows. Só baixe com um sim, da página oficial (vb-audio.com). Sem ele, o resto funciona.
 4. Quer também os projetos irmãos? Explique cada um em uma linha:
    - **[tv-no-hdmi](https://github.com/disnu/tv-no-hdmi)**: botão no Windows que joga a imagem para a TV. **Recomende**: sem ele, os botões verde e vermelho não fazem nada.
    - **[tela-lgtv](https://github.com/disnu/tela-lgtv)**: tela inicial limpa, sem anúncios, com YouTube sem anúncios e Nuvio. Como a TV já vai ter root, é um bom momento.
@@ -54,11 +54,11 @@ Para confirmar que carregou: `(Get-Process explorer).Modules.ModuleName | Where-
 
 Para atualizar, a pessoa abre o mod que já tem, edita, cola o código novo e compila. Não crie um segundo mod igual: os dois brigariam.
 
-Nos ajustes deste mod, preencha o **IP da TV** e o começo do nome dela.
+Nos ajustes deste mod, preencha o **IP da TV** e o começo do nome dela, e ligue só as funções que a pessoa escolheu. Mudar uma chave depois não exige nada na TV. Ao atualizar de uma versão antes da 1.2, atualize também o programa da TV, e avise que volume e microfone vêm desligados.
 
 ## Testar
 
-Com a TV na entrada do PC, confira `netstat -ltn | grep 47399` na TV e, no PC, `Get-NetTCPConnection -RemotePort 47399`, que deve dizer `Established`. Depois peça para a pessoa testar, um por vez: verde, amarelo, clique, azul, microfone e vermelho. Não mande teclas nem troque de entrada se ela estiver assistindo algo.
+Com a TV na entrada do PC, confira `netstat -ltn | grep 47399` na TV e, no PC, `Get-NetTCPConnection -RemotePort 47399`, que deve dizer `Established`. Depois peça para a pessoa testar, um por vez: verde, amarelo, clique, azul, volume, microfone e vermelho, só os que ela ligou. Não mande teclas nem troque de entrada se ela estiver assistindo algo.
 
 ## Se algo falhar
 
@@ -68,10 +68,11 @@ Vá por camadas e pare na primeira que falhar:
 2. **O PC conecta?** Se não: IP certo no ajuste? Mesma rede? O IP mudou?
 3. **A imagem está só na TV?** Mouse e microfone não ligam com os monitores acesos.
 4. **O SSH abre sem perguntar nada?** `ssh -o BatchMode=yes -i ~/.ssh/lgtv root@IP id`.
-5. **As teclas chegam?** Os códigos deste modelo: vermelho 398, verde 399, amarelo 400, azul 401, microfone 428. Outro controle pode usar outros.
+5. **As teclas chegam?** Os códigos deste modelo: vermelho 398, verde 399, amarelo 400, azul 401, microfone 428, mudo 113, volume 114 e 115. Outro controle pode usar outros.
 
 | Sintoma | Causa provável |
 |---|---|
+| Uma função não responde e o botão faz o que é da TV | A chave dela está desligada nos ajustes do mod |
 | Só verde e vermelho não funcionam | Falta o mod tv-no-hdmi, ou ele está desligado |
 | Amarelo mostra o aviso, mas o ponteiro não anda | O serviço `mrcu` desta versão do webOS é diferente |
 | O aviso do microfone aparece, mas ninguém ouve | Falta o VB-Cable ou reiniciar o PC. O microfone do aplicativo deve ser o "CABLE Output" ou o padrão |
@@ -84,8 +85,8 @@ Para desfazer: desative o mod no Windhawk e rode `sh tv/desfazer.sh` na TV.
 
 ## Como funciona
 
-- O PC conecta na TV (TCP 47399) e diz a cada 3 s `ON <minutos>`, `OFF` ou `SAI` (mexeram no mouse de verdade). Sem notícia por 12 s, a TV toma o controle de volta.
-- A TV manda uma letra: `V` verde, `R` vermelho, `M` abrir a ligação do mouse. Só então o mod abre `ssh ... cat /tmp/mouse-pc`.
+- O PC conecta na TV (TCP 47399) e diz a cada 3 s `OP <letras>` com as funções ligadas (`c` cores, `m` mouse, `o` segurar OK, `a` azul, `v` volume, `f` microfone), e `ON <minutos>`, `OFF` ou `SAI` (mexeram no mouse de verdade). Sem notícia por 12 s, a TV toma o controle de volta.
+- A TV manda uma letra: `V` verde, `R` vermelho, `M` abrir a ligação do mouse, `+`, `-` e `0` volume e mudo do Windows. Só com o `M` o mod abre `ssh ... cat /tmp/mouse-pc`.
 - Nesse canal vão eventos de 16 bytes (`<IIHHi`), como os do Linux de 32 bits. Tipos próprios: `0xF0` mouse ligou ou desligou, `0xF1` 480 bytes de voz (16 kHz, mono, 16 bits), `0xF2` microfone ligou ou desligou.
 - `V` e `R` viram a mensagem `TvNoHdmi.Trocar` para a janela `TvNoHdmi`, do outro mod.
 
